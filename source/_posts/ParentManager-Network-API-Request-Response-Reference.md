@@ -10,6 +10,8 @@ tags: [破解, 安装, 科技, 逆向, 安全]
 > 万一厂商倒闭/服务器关闭，这份文档足够让我们自己模拟服务端、或理解设备行为、或搭建本地替代服务器。
 > 来源：`家长管理_v6.2.8.apk` 反编译逐行提取，全部为实测代码，非推测。
 
+> 🔄 **2026-08 修正版**：根据真实抓包 + 逆向对照修正了 jpush/content 响应结构（字段在 `data` 内）、control_list 字段名、status=2 映射、签名秒/毫秒单位、空 control_list 陷阱等关键差异。
+
 ---
 
 ## 〇、公共约定（所有接口通用）
@@ -39,17 +41,18 @@ APP_ID2   = "parent-manage";
 APP_KEY   = "9b332c2653ce7189da101dac5a63fd4e";
 
 String getSign2() {
-    long seconds = System.currentTimeMillis() / 1000;
+    long seconds = System.currentTimeMillis() / 1000;  // ★ 签名用【秒】(10位)
     String input = seconds + APPSECRET + MD5(APP_ID2);
     return MD5(input);  // 32 位小写
 }
 ```
 
+> ⚠️ **签名用秒（10位），而 timestamp 请求参数传毫秒（13位）**。两者单位不同，不要搞混！
 > 注意：**签名不含任何设备密钥**，纯靠硬编码的 APPSECRET。任何人反编译 APK 都能伪造签名 → 身份鉴别形同虚设。
 
 ### 0.3 响应公共结构（OnlineResponseBean）
 
-所有接口响应都是统一 JSON 外壳：
+大多数接口响应是统一 JSON 外壳：
 
 ```json
 {
@@ -66,6 +69,8 @@ String getSign2() {
 | `errno` | int | 错误码（见 0.4） |
 | `errmsg` | string | 错误描述 |
 | `timestamp` | string | 服务器时间戳 |
+
+> ⚠️ **例外**：`jpush/content` 不使用此外壳，它返回 `{"status":1,"data":{...}}`（**无 errno/errmsg**，配置全在 data 内）——详见 1.1。其它接口若返回 `data` 对象也直接挂在外壳同级（如 `{status, errno, errmsg, timestamp, data:{...}}`）。
 
 ### 0.4 已知错误码（errno）
 
@@ -96,124 +101,152 @@ POST/GET http://parent-manage.readboy.com/api/v1/jpush/content
 |------|-----|
 | signature | getSign2() |
 | imei | 设备序列号 |
-| timestamp | 毫秒时间戳 |
+| timestamp | 毫秒时间戳（13位，注意与签名用秒不同） |
 | app_id | parent-manage |
 | push_type | 推送类型 |
-| get_all | 1=强制全量（默认非全量时增量） |
+| get_all | **0=轮询(只返回4个版本号)；1/2/3=全量配置** |
 
-**响应 JSON（完整结构，字段全部为 6.2.8 实际解析）：**
+> get_all=0（3秒轮询）→ 只返回 `applet_config_version`/`applet_rule_version`/`ask_model_version`/`forbidden_version` 4个版本号
+> get_all=1/2/3（开机/网络变化/密码变化/应用更新）→ 完整配置
+
+**响应 JSON ⚠️（实测修正：所有字段在 `data` 对象内，不在顶层！）**
 
 ```json
 {
   "status": 1,
-  "errno": 0,
-  "errmsg": "success",
-  "timestamp": "1723000000000",
-
-  "control_list": [              // ★ 应用管控列表（核心！）
-    {
-      "pack_name": "com.tencent.mm",
-      "status": 1,               // 管控状态（见下方映射）
-      "operated": 0,
-      "updated_at": "2026-08-01 12:00:00",
-      "details": "",
-      "app_name": "微信",
-      "app_type": 0
-    }
-  ],
-  "password": {                   // ★ 家长密码（明文下发！）
-    "password": "123456",
-    "is_long_pwd": 0
-  },
-  "allow_input_pwd": {            // ★ 是否允许输入密码
-    "status": 1                   // 1=允许，其他=禁止
-  },
-  "allow_pwd": { "status": 1 },   // 是否允许设置密码
-  "shutdown": { "status": 0 },    // 远程关机
-  "control_time": { "status": 0 },
-  "control_answer": { "status": 0 },
-  "control_bluetooth": { "status": 0 },
-  "control_usb": { "status": 0 },
-  "control_video": { "status": 0 },
-  "control_extend": { "status": 0 },
-  "system_mode": { "status": 0 },
-  "app_system_mode": { "status": 0 },
-  "disable_mode": { "status": 0 },
-  "download_level": { "status": 0 },
-  "close_disable_mode": { "status": 0 },
-  "app_store": { "status": 0 },
-  "allow_hide_app": { "status": 0 },
-  "allow_unknown_app": { "status": 0 },
-  "anti_addiction": { "status": 0 },
-  "auto_screenshot": { "status": 0 },
-  "homework_video": { "status": 0 },
-  "report_loss": { "status": 0 },
-  "screenshot": { "status": 0 },
-  "desk_induction": { "status": 0 },
-  "desk_notify": { "status": 0 },
-  "desk_posture": { "status": 0 },
-  "eyeshield": { "status": 0 },
-  "location": { "status": 0 },
-  "current_usage": { "status": 0 },
-  "mami_command": { "status": 0 },
-  "mami_detail": { "status": 0 },
-  "nsfw_app": { "status": 0 },
-  "pwd_stop": { "status": 0 },
-  "popup": { "status": 0 },
-  "reminder": { "status": 0 },
-  "reset": { "status": 0 },
-  "resume_jpush": { "status": 0 },
-  "temp_use": { "status": 0 },
-  "to_uninstall": { "status": 0 },
-  "upload_device_log": { "status": 0 },
-  "upload_unlocking_time": { "status": 0 },
-  "voice_limit": { "status": 0 },
-  "whitelist": { "status": 0 },
-  "applet_limit": { "status": 0 },
-  "applet_apply": { "status": 0 },
-  "control_uninstall": { "status": 0 },
-  "rby_enable_start_app_by_password": 1,
-  "rby_enable_start_machine_by_password": 1,
-  "clear_password": 0,
-  "is_stop_push": 0,
-  "is_update_app": 0,
-  "switch_list": [
-    { "switch_id": 1, "switch_name": "xxx", "switch_state": 1, "switch_rule": "" }
-  ],
-  "applet_list": [
-    { "applet_id": 1, "applet_state": 1, "applet_rule_version": 1, "applet_config_version": 1, "app_name": "" }
-  ],
-  "reminder_list": [
-    { "id": 1, "title": "", "content": "", "start_time": "", "end_time": "", "type": 0, "status": 0 }
-  ],
-  "control_answer_list": [
-    { "id": 1, "pack_name": "", "status": 0 }
-  ],
-  "control_time_list": [
-    { "id": 1, "period_status": 0, "periods": [], "total_time": 0, "use_duration": 0 }
-  ],
-  "upload_app_list": [],
-  "uninstall_list": [],
-  "model_whitelist": [],
-  "store_pack": [],
-  "synchronize_data": 1
+  "data": {
+    "app_control": {
+      "control_list": [
+        {
+          "Id": 428420075,
+          "imei": "95eab027",
+          "pack_name": "com.tencent.mm",
+          "status": 1,
+          "operated_at": "2026-08-01 12:00:00",
+          "app_time": [],
+          "temp_use": null,
+          "extra": 0,
+          "system_mode": 2,
+          "anti_addiction": null
+        }
+      ]
+    },
+    "password": { "password": "123456", "is_long_pwd": 0 },
+    "allow_input_pwd": { "status": 1 },
+    "allow_pwd": { "status": 1 },
+    "shutdown": { "status": 0 },
+    "control_time": { "status": 0 },
+    "control_answer": { "status": 0 },
+    "control_bluetooth": { "status": 0 },
+    "control_usb": { "status": 0 },
+    "control_video": { "status": 0 },
+    "control_extend": { "status": 0, "download_level": 3, "operated": 1 },
+    "system_mode": { "status": 0 },
+    "app_system_mode": { "status": 0 },
+    "disable_mode": { "status": 0, "report_loss": 0, "mami_command": 0 },
+    "download_level": { "status": 0 },
+    "close_disable_mode": { "status": 0 },
+    "app_store": { "status": 0 },
+    "allow_hide_app": { "status": 0 },
+    "allow_unknown_app": { "status": 0 },
+    "anti_addiction": { "status": 0 },
+    "auto_screenshot": { "status": 0 },
+    "homework_video": { "status": 0 },
+    "report_loss": { "status": 0 },
+    "screenshot": { "status": 0 },
+    "desk_induction": { "status": 0 },
+    "desk_notify": { "status": 0 },
+    "desk_posture": { "status": 0 },
+    "eyeshield": { "status": 0 },
+    "location": { "status": 0 },
+    "current_usage": { "status": 0 },
+    "mami_command": { "status": 0 },
+    "mami_detail": { "status": 0 },
+    "nsfw_app": { "status": 0 },
+    "pwd_stop": { "status": 0 },
+    "popup": { "status": 0 },
+    "reminder": { "status": 0 },
+    "reset": { "status": 0 },
+    "resume_jpush": { "status": 0 },
+    "temp_use": { "status": 0 },
+    "to_uninstall": { "status": 0 },
+    "upload_device_log": { "status": 0 },
+    "upload_unlocking_time": { "status": 0 },
+    "voice_limit": { "status": 0 },
+    "whitelist": { "status": 0, "app_list": [], "model_whitelist": 1 },
+    "applet_limit": { "status": 0 },
+    "applet_apply": { "status": 0 },
+    "control_uninstall": { "status": 0 },
+    "rby_enable_start_app_by_password": 1,
+    "rby_enable_start_machine_by_password": 1,
+    "clear_password": 0,
+    "is_stop_push": 0,
+    "is_update_app": 0,
+    "switch_list": [
+      { "switch_id": 1, "switch_name": "xxx", "switch_state": 1, "switch_rule": "" }
+    ],
+    "applet_list": [
+      { "applet_id": 1, "applet_state": 1, "applet_rule_version": 1, "applet_config_version": 1, "app_name": "" }
+    ],
+    "reminder_list": [
+      { "id": 1, "title": "", "content": "", "start_time": "", "end_time": "", "type": 0, "status": 0 }
+    ],
+    "control_answer_list": [
+      { "id": 1, "pack_name": "", "status": 0 }
+    ],
+    "control_time_list": [
+      { "id": 1, "period_status": 0, "periods": [], "total_time": 0, "use_duration": 0 }
+    ],
+    "upload_app_list": [],
+    "uninstall_list": [],
+    "model_whitelist": [],
+    "store_pack": [],
+    "synchronize_data": 1,
+    "forbidden_version": 12,
+    "get_all": 1,
+    "now_time": 1786955548
+  }
 }
 ```
 
-**control_list 的 status → 本地 disabled_state 映射：**
+**微信/QQ 轻应用特判**：`control_list` 中 `com.tencent.mm` / `com.tencent.mobileqq` 有独立的 status=1 时执行 `BrandBlockUtil.setBlockState` 特殊处理（微信小程序），勿遗漏。
+
+**control_list 元素字段（实测 AppControlStatus bean）：**
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `Id` | int | 记录 ID |
+| `imei` | string | 设备序列号 |
+| `pack_name` | string | 包名 |
+| `status` | int | 管控状态（见下方映射） |
+| `operated_at` | string | 操作时间（⚠️ 不是 operated） |
+| `app_time` | List | 应用时段限制 |
+| `temp_use` | object|null | 临时使用 |
+| `extra` | int | 附加 |
+| `system_mode` | int | 系统模式 |
+| `anti_addiction` | object|null | 防沉迷 |
+
+**control_list 的 status → 本地 disabled_state 映射（⚠️ 实测修正：status=2 也禁用）：**
 
 | 云端 status | 本地 disabled_state | 含义 |
 |------------|-------------------|------|
 | 1 | 0 | 正常（允许） |
 | 0 | 1 | 禁用 |
+| **2** | **1** | **禁用（删减状态，文档此前遗漏）** |
 
-> 即：`disabled_state = (status == 1) ? 0 : 1`（反向！云端 1=放行，本地 1=禁止）
+> 即：`disabled_state = (status == 1) ? 0 : 1`（status={0,2} 都禁用！）
+
+**⚠️ 致命陷阱：空 control_list ≠ 放行！**
+
+实测代码 `GetOnlineAppResponse2`：`if (list != null && list.size() > 0)` 才进入处理循环，**空数组 `[]` 什么都不做**，本地 `install_app_list.disabled_state` 保持不变。已禁用的应用不会自动恢复。必须显式返回包含该应用且 `status=1` 的记录才能解除禁用。
 
 **客户端处理（覆盖本地）：**
 - `control_list` → 逐项 update `install_app_list`（disabled_state/app_state/upload_state/network_app_state 全覆盖）
 - `password` → update/add/delete `user_info`（**无条件覆盖本地密码**）
 - `allow_input_pwd` → 写 SharedPreferences `no_allow_input_pwd` + Settings.Global `rby_enable_start_machine_by_password`
 - 其余各 `xxx.status` → 对应各控制开关
+
+**⚠️ 响应外壳注意**：jpush/content 实测返回 `{"status":1,"data":{...}}`，**没有 errno/errmsg 字段**（Gson 解析多余字段忽略、缺失字段无害）。
 
 ---
 
@@ -578,29 +611,86 @@ POST http://parent-manage.readboy.com/api/v1/uploadAllowPwd
 
 1. **域名解析劫持**：改平板 hosts，把 `parent-manage.readboy.com` 指向自己的服务器（需 root 或系统权限）
 2. **最少实现 3 个接口**：
-   - `/api/v1/jpush/content`（下发配置——回复空 `control_list` + `password` 空 = 设备完全放行）
+   - `/api/v1/jpush/content`（下发配置）
    - `/api/v1/heart_beat`（回复 `{"status":1}` 保持在线）
    - `/api/v1/machine/get_active_status`（回复 `{"data":{"activated":1}}`）
-3. **响应格式**：所有接口都必须返回 `{status, errno, errmsg, timestamp}` 外壳，否则客户端解析失败
+3. **响应格式**：所有接口都必须返回 `{status, ...}` 外壳；**jpush/content 的配置字段必须在 `data` 对象内**，否则客户端解析失败、永不应用配置
 4. **签名验证**：客户端不验证服务器响应签名（响应无签名），但**请求必须带正确签名**（signature 用硬编码密钥可算）
-5. **关键放行配置**（在 jpush/content 响应里）：
+5. **⚠️ 空 control_list 不放行！** 见下方正确放行配置——必须显式列出每个已禁用应用并给 status=1，空列表只会什么都不做
+6. **版本号机制**（jpush/content 响应里）：`forbidden_version`/`ask_model_version`/`applet_config_version` 一旦高于本地版本，会触发对应功能重传（0x29 USB状态/0x49 作业模型/0x3e 小程序配置）
+
+**正确放行配置（必须显式列出应用并 status=1，不能靠空列表）：**
 
 ```json
 {
   "status": 1,
-  "errno": 0,
-  "errmsg": "success",
-  "timestamp": "1723000000000",
-  "control_list": [],
-  "password": { "password": "", "is_long_pwd": 0 },
-  "allow_input_pwd": { "status": 1 },
-  "allow_pwd": { "status": 1 },
-  "clear_password": 1,
-  "disable_mode": { "status": 0 },
-  "shutdown": { "status": 0 },
-  "synchronize_data": 1
+  "data": {
+    "app_control": {
+      "control_list": [
+        { "pack_name": "com.tencent.mm", "status": 1 },
+        { "pack_name": "com.tencent.qq", "status": 1 }
+      ]
+    },
+    "password": { "password": "", "is_long_pwd": 0 },
+    "allow_input_pwd": { "status": 1 },
+    "allow_pwd": { "status": 1 },
+    "clear_password": 1,
+    "disable_mode": { "status": 0 },
+    "shutdown": { "status": 0 },
+    "synchronize_data": 1,
+    "get_all": 1
+  }
 }
 ```
+
+**实测真实响应示例（imei=95eab027, 2026-08-17 抓包）：**
+
+```json
+{
+  "status": 1,
+  "data": {
+    "applet_config_version": 17,
+    "applet_rule_version": 7,
+    "ask_model_version": 6,
+    "forbidden_version": 12
+  }
+}
+```
+
+```json
+{
+  "status": 1,
+  "data": {
+    "app_control": {
+      "control_list": [
+        {
+          "Id": 428420075,
+          "imei": "95eab027",
+          "pack_name": "com.tencent.mm",
+          "status": 0,
+          "app_time": [],
+          "temp_use": null,
+          "extra": 0,
+          "system_mode": 2,
+          "anti_addiction": null
+        }
+      ]
+    },
+    "password": {"is_long_pwd": 0, "password": "347911"},
+    "allow_input_pwd": {"status": 0},
+    "allow_pwd": {"status": 0},
+    "control_extend": {"download_level": 3, "operated": 1, "updated_at": 1775994266},
+    "control_time": {"anti_addiction": null, "control_time_list": [], "model_whitelist": 1, "time_lock_status": 0},
+    "disable_mode": {"status": 0, "note": "", "report_loss": 0, "mami_command": 0},
+    "forbidden_version": 12,
+    "get_all": 1,
+    "now_time": 1786955548,
+    "whitelist": {"app_list": [], "model_whitelist": 1}
+  }
+}
+```
+
+> 实测：该设备 29 个已管控应用，19 个 status=0（禁用），包括微信、百度作业帮、星图、有道计算器、Adobe AIR 等。
 
 ---
 

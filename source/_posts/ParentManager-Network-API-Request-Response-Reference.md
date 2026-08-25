@@ -733,6 +733,7 @@ GET https://api-super.readboy.com/api/mobile_login
     ?sn=getSn("00000000", ts, MD5("com.readboy.rbmanager"))
     &username=手机号
     &password=MD5(密码)          ← 账号密码登录，无需验证码
+    &ua=1/android10/.../com.readboy.rbmanager/290/...   ← 登录同样带 ua（拦截器统一追加）
 ```
 
 **响应**（MobileRegisterResponse）：
@@ -745,7 +746,53 @@ GET https://api-super.readboy.com/api/mobile_login
 
 **⚠️ 实测（2026-08）**：不带 token 请求时，签名验证通过后返回 `{"errmsg":"token无效","errno":8002}`——token 无法绕过，必须登录。签名参数名是 `sn`（不是 signature），传平板端签名返回 7001「签名不能为空」，传错 uid 返回 7003「签名无效」。
 
-### 7.3 时间管控接口（⭐ 平板端没有）
+### 7.3 请求方式、请求头与 ua 参数（★完整说明）
+
+**请求头：无任何自定义请求头！**
+
+| 检查项 | 结论（反编译确认） |
+|--------|-------------------|
+| Retrofit 注解 | 全部接口只有 `@QueryMap`，**无 @Header/@Headers** |
+| OkHttp 配置 | `ApiRetrofit` 只有 CommonInterceptor + 日志/缓存拦截器 + 10MB 缓存 + 超时，**零 addHeader** |
+| 参数位置 | 全部在 **URL query string**（GET 和 POST 都是 query，POST body 为空） |
+| Content-Type | 不强制（curl 无 header 也能通） |
+| User-Agent | 常规 UA 即可，服务器不校验 |
+
+**ua 参数（query 参数，不是请求头！）**
+
+- `ApiRetrofit$CommonInterceptor` 自动给每个 URL 追加 `ua=<值>`（仅当 URL 不含 `ua=` 时）
+- 格式（反编译 `Util.getOauthUAPro()`）：
+
+```
+1/android<系统版本>/<机型>/<包名>/<版本码>/<设备UUID>
+```
+
+- 示例：`1/android10/NB-H90/com.readboy.rbmanager/290/5c3a1b2e...`
+- **跳过条件**：URL 已含 `ua=` 直接放行；URL 含 `get_last_check_device` 不追加
+- **非强制**：实测不带 ua 也能收到业务响应（7001/7003/8002）——服务器不校验 ua
+
+**完整请求示例（GET，带 ua）：**
+
+```
+GET https://api-super.readboy.com/api/parent_control/time_setting
+    ?sn=000000001787625...com.readboy.rbmanager
+    &token=xxxxxx
+    &imei=95eab027
+    &ua=1/android10/NB-H90/com.readboy.rbmanager/290/5c3a1b2e
+```
+
+**实测错误码对照**（2026-08，curl 直接请求 api-super 域）：
+
+| 请求情况 | 响应 |
+|----------|------|
+| 不带 sn，或传平板端签名（signature=getSign2/getSign） | `{"errmsg":"签名不能为空","errno":7001}` |
+| sn 格式错 / uid8 或 arg3 用错 | `{"errmsg":"签名无效","errno":7003}` |
+| 签名正确但无/错 token | `{"errmsg":"token无效","errno":8002}` |
+| 签名 + token 正确（带 ua 与否均可） | `{"errno":0,...}` |
+
+> ⚠️ 签名验证顺序：先验 `sn`（7001/7003），通过后再验 `token`（8002）。ua 不在验证链中。
+
+### 7.4 时间管控接口（⭐ 平板端没有）
 
 #### 拉取时间管控配置
 
@@ -805,7 +852,7 @@ POST https://api-super.readboy.com/api/parent_control/set_time
 | `GET parent_control/delete_time_setting` | 删除时间设置 |
 | `GET parent_control/today_time_setting` | 今日时间设置 |
 
-### 7.4 密码接口（⭐ 允许输入密码平板端没有）
+### 7.5 密码接口（⭐ 允许输入密码平板端没有）
 
 #### 修改 / 清除家长管理密码
 
@@ -843,7 +890,7 @@ POST https://api-super.readboy.com/api/parent_control/update_allow_pwd
 | `GET parent_control/get_control_pwd` | 获取管控密码 |
 | `GET parent_control/password_record` | 密码修改记录 |
 
-### 7.5 设备接口
+### 7.6 设备接口
 
 ```
 GET https://api-super.readboy.com/api/parent_control/device_list
@@ -866,12 +913,13 @@ GET https://api-super.readboy.com/api/parent_control/device_list
 }
 ```
 
-### 7.6 与平板端差异对照
+### 7.7 与平板端差异对照
 
 | 项目 | 平板端 parent-manage/parentadmin | 手机端 api-super |
 |------|----------------------------------|------------------|
 | 签名 | getSign2 / getSign（signature 参数） | getSn（sn 参数） |
 | 认证 | 无 token，签名即身份 | **token 强制**（登录后 access_token） |
+| 请求头 | 部分接口带 `Authentication: 4G:<MD5签名>` 认证头 | **无任何自定义请求头**，仅 query 带 ua（见 7.3） |
 | 时间管控修改 | ❌ 无 | ✅ time_setting / set_time / time_switch / set_anti_addiction |
 | 允许输入密码 | ❌ 无（uploadAllowPwd 实为 allow_pwd） | ✅ change_allow_input_pwd |
 | 允许启动密码 | ✅ uploadAllowPwd（参数 `allow`） | ✅ update_allow_pwd（参数 `allow_pwd`） |

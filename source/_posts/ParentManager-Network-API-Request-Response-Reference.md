@@ -20,10 +20,12 @@ tags: [破解, 安装, 科技, 逆向, 安全]
 
 | 域名 | 用途 |
 |------|------|
-| `http://parent-manage.readboy.com` | 主接口域（HTTP 明文！） |
-| `https://parentadmin.readboy.com` | 管理域（HTTPS，解绑/控制App上传等） |
+| `http://parent-manage.readboy.com` | 主接口域（HTTP 明文！）——设备端家长管理 |
+| `https://parentadmin.readboy.com` | 管理域（HTTPS，解绑/控制App上传等）——设备端家长管理 |
+| `https://api-super.readboy.com` | **手机端家长助手域（家长 App，需 token）**——时间管控/允许输入密码等完整管控 |
 
 > ⚠️ 注意：绝大多数接口是 **HTTP 明文**，只有解绑、miPush 上传等少数走 HTTPS。
+> 📱 api-super 域为手机版「家长助手」（com.readboy.rbmanager）使用，详见第七章。
 
 ### 0.2 请求公共参数（几乎所有接口都有）
 
@@ -31,7 +33,7 @@ tags: [破解, 安装, 科技, 逆向, 安全]
 |------|------|------|
 | `signature` | MD5 签名 | `MD5(秒时间戳 + APPSECRET + MD5(APP_ID2))` |
 | `imei` | 设备序列号 | `Util.getSerial()` |
-| `timestamp` | 毫秒时间戳 | `System.currentTimeMillis()` |
+| `timestamp` | 秒时间戳（10位） | `System.currentTimeMillis() / 1000` |
 | `app_id` | 应用 ID | 固定 `parent-manage` |
 
 ```java
@@ -47,8 +49,9 @@ String getSign2() {
 }
 ```
 
-> ⚠️ **签名用秒（10位），而 timestamp 请求参数传毫秒（13位）**。两者单位不同，不要搞混！
-> 注意：**签名不含任何设备密钥**，纯靠硬编码的 APPSECRET。任何人反编译 APK 都能伪造签名 → 身份鉴别形同虚设。
+> ⚠️ **签名和 timestamp 参数都用秒（10位）**（反编译 `BaseResponseBean.getTimestamp()` 确认 = `timestamp/1000`）。早期文档曾误记为毫秒，已修正。
+> ⚠️ **签名不含任何设备密钥**，纯靠硬编码的 APPSECRET。任何人反编译 APK 都能伪造签名 → 身份鉴别形同虚设。
+> 📱 **api-super 域不使用此签名**，改用 getSn（见 7.1）。
 
 ### 0.3 响应公共结构（OnlineResponseBean）
 
@@ -559,7 +562,10 @@ POST http://parent-manage.readboy.com/api/v1/machine/info
 POST http://parent-manage.readboy.com/api/v1/uploadAllowPwd
 ```
 
-**请求参数：** signature + imei + timestamp + app_id + allow_pwd
+**请求参数：** signature + imei + timestamp + app_id + **allow**（1/0）
+
+> ⚠️ 反编译 UploadAllowPwdResponse 确认：参数名是 **`allow`**（不是 `allow_pwd`！），值对应服务器 `allow_pwd` 字段（应用启动密码）。传 `allow_pwd` 服务器返回 status:1 但不生效。
+> ⚠️ 注意：此接口控制的是 **allow_pwd（应用启动密码）**，不是 allow_input_pwd（开机/进入家长管理时密码框能否输入）。真正改 allow_input_pwd 的接口在 api-super 域（见 7.4）。
 
 **响应：** 标准结构
 
@@ -694,6 +700,189 @@ POST http://parent-manage.readboy.com/api/v1/uploadAllowPwd
 
 ---
 
+## 七、手机端家长助手（家长 App）api-super 域接口 ★新发现
+
+> 来源：`家长助手 v2.9.57 / v2.6.4`（com.readboy.rbmanager，手机端家长 App）反编译。
+> 域名 `https://api-super.readboy.com/api/`，**与平板端完全不同的认证体系**。
+> **关键价值**：平板端（parent-manage/parentadmin）**没有**时间管控、允许输入密码的修改接口（反编译 + 40+ 路径暴力探测均确认 404）；这两个功能**只在 api-super 域有**，且强制 token。
+
+### 7.1 签名算法（Util.smali getSn）
+
+```java
+// 密钥常量（硬编码在 APK）
+SECRET  = "2f6de49d30f32a4dbf67500b80bb7074";
+PACKAGE = "com.readboy.rbmanager";
+
+String getSn(uid8, timestamp, arg3) {
+    return uid8 + timestamp
+         + MD5(timestamp + SECRET + arg3)
+         + PACKAGE;
+}
+
+String getUid8(int uid) { return String.format("%08d", uid); }  // 8位前补零
+String getTimestamp()   { return String.valueOf(System.currentTimeMillis() / 1000); }  // 秒
+```
+
+- **已登录**：`arg3 = MD5(uid8)`（uid 为家长账号 uid）
+- **登录时**：`arg3 = MD5(PACKAGE)`，`uid8 = "00000000"`
+
+### 7.2 认证流程（token 强制）
+
+```
+GET https://api-super.readboy.com/api/mobile_login
+    ?sn=getSn("00000000", ts, MD5("com.readboy.rbmanager"))
+    &username=手机号
+    &password=MD5(密码)          ← 账号密码登录，无需验证码
+```
+
+**响应**（MobileRegisterResponse）：
+
+```json
+{ "uid": "12345678", "access_token": "xxxxxx", "access_expire": 2592000, "mobile": "13x...", "registered": 1, "errno": 0 }
+```
+
+登录后所有请求带 **`sn=getSn(uid8, ts, MD5(uid8))` + `token=access_token`**。
+
+**⚠️ 实测（2026-08）**：不带 token 请求时，签名验证通过后返回 `{"errmsg":"token无效","errno":8002}`——token 无法绕过，必须登录。签名参数名是 `sn`（不是 signature），传平板端签名返回 7001「签名不能为空」，传错 uid 返回 7003「签名无效」。
+
+### 7.3 时间管控接口（⭐ 平板端没有）
+
+#### 拉取时间管控配置
+
+```
+GET https://api-super.readboy.com/api/parent_control/time_setting
+    ?sn=...&token=...&imei=设备序列号
+```
+
+**响应**（TimeSettingResponse）：
+
+```json
+{
+  "errno": 0, "errmsg": "",
+  "anti_switch": 1, "limit_switch": 1, "time_switch": 1, "extra_day": 0,
+  "anti_addiction": { "use_duration": 3600, "rest_duration": 1800 },
+  "data": [{
+    "tid": 3462940,
+    "imei": "95eab027",
+    "group": "1,2,3,4,5,6,0",
+    "period_status": 1,
+    "periods": [{ "start": 28800, "end": 82800 }],
+    "total_time": 14400,
+    "status": 1
+  }]
+}
+```
+
+- `total_time`：每日管控总时长（**秒**，14400 = 4 小时）
+- `periods[].start/end`：自当天 0 点起的**秒**（28800 = 8:00，82800 = 23:00）
+- `group`：逗号分隔的星期（0 = 周日）
+- `anti_addiction`：防沉迷（使用时长/休息时长，秒）
+
+#### 设置时间管控
+
+```
+POST https://api-super.readboy.com/api/parent_control/set_time
+    ?sn=...&token=...&imei=...&group=1,2,3,4,5,6,0&period_status=1
+    &periods=[{"start":28800,"end":82800}]&total_time=14400
+```
+
+| 参数 | 说明 |
+|------|------|
+| `tid` | 已有配置 ID（修改时传，新建不传） |
+| `group` | 星期（逗号分隔，0=周日） |
+| `period_status` | 0/1 是否启用时间段 |
+| `periods` | JSON 字符串 `[{"start":秒,"end":秒}]`（period_status=1 时传） |
+| `total_time` | 每日总时长秒（启用总时长时传） |
+
+**响应**：`{ "errno": 0, "errmsg": "", "status": 1 }`
+
+#### 其他时间接口
+
+| 接口 | 说明 |
+|------|------|
+| `GET parent_control/time_switch` | 时间管控总开关（sn+token+imei+...） |
+| `GET parent_control/set_anti_addiction` | 设置防沉迷（use_duration/rest_duration） |
+| `GET parent_control/delete_time_setting` | 删除时间设置 |
+| `GET parent_control/today_time_setting` | 今日时间设置 |
+
+### 7.4 密码接口（⭐ 允许输入密码平板端没有）
+
+#### 修改 / 清除家长管理密码
+
+```
+POST https://api-super.readboy.com/api/parent_control/update_password
+    ?sn=...&token=...&imei=...&new_pwd=明文密码&is_long_pwd=1
+```
+
+- `new_pwd` 为**明文**（trim 后直接传，无 MD5）
+- 清除密码：`new_pwd=""`（App 提示「已清除平板端家长管理密码」）
+- `is_long_pwd`：1=长密码
+
+#### 允许输入密码（⭐ 对应平板端 allow_input_pwd，设备端无此接口）
+
+```
+GET https://api-super.readboy.com/api/parent_control/change_allow_input_pwd
+    ?sn=...&token=...&imei=...&allow_input_pwd=1
+```
+
+- `allow_input_pwd=1` 允许输入密码；`0` 禁止（键盘点击 Toast「根据管控策略，本机禁止输入密码」）
+
+#### 允许启动密码（allow_pwd）
+
+```
+POST https://api-super.readboy.com/api/parent_control/update_allow_pwd
+    ?sn=...&token=...&imei=...&allow_pwd=1
+```
+
+> ⚠️ **参数名对比**：手机端 api-super 域用 `allow_pwd`；平板端 parent-manage 域（uploadAllowPwd）用 `allow`（见 4.4）——两个域参数名不同！
+
+#### 其他密码接口
+
+| 接口 | 说明 |
+|------|------|
+| `GET parent_control/get_control_pwd` | 获取管控密码 |
+| `GET parent_control/password_record` | 密码修改记录 |
+
+### 7.5 设备接口
+
+```
+GET https://api-super.readboy.com/api/parent_control/device_list
+    ?sn=...&token=...&new_first=1&only_power=1
+```
+
+**响应**（DeviceListResponse.DataBean 关键字段）：
+
+```json
+{
+  "errno": 0, "errmsg": "",
+  "data": [{
+    "imei": "95eab027",
+    "allow_input_pwd": 1,
+    "has_allow_pwd": 1,
+    "has_control_time": 1,
+    "has_input_pwd": 1,
+    "bluetooth_status": 1
+  }]
+}
+```
+
+### 7.6 与平板端差异对照
+
+| 项目 | 平板端 parent-manage/parentadmin | 手机端 api-super |
+|------|----------------------------------|------------------|
+| 签名 | getSign2 / getSign（signature 参数） | getSn（sn 参数） |
+| 认证 | 无 token，签名即身份 | **token 强制**（登录后 access_token） |
+| 时间管控修改 | ❌ 无 | ✅ time_setting / set_time / time_switch / set_anti_addiction |
+| 允许输入密码 | ❌ 无（uploadAllowPwd 实为 allow_pwd） | ✅ change_allow_input_pwd |
+| 允许启动密码 | ✅ uploadAllowPwd（参数 `allow`） | ✅ update_allow_pwd（参数 `allow_pwd`） |
+| 密码修改 | ✅ password/upload | ✅ update_password（new_pwd 明文） |
+| 管控列表 | ✅ controlApp/upload | ✅ control_app / app_list |
+
+---
+
 **免责声明**：本文仅用于安全研究和教育目的。请确认你拥有设备的所有权。未经授权使用本文中的技术可能违反法律，作者不对任何滥用行为负责。
 
-**分析基准**：家长管理_v6.2.8.apk（反编译于 cache/decompiled），2026-08
+**分析基准**：
+- 家长管理_v6.2.8.apk（反编译于 cache/decompiled）——平板端全部接口
+- 家长助手_v2.9.57.apk / v2.6.4.apk（com.readboy.rbmanager）——第七章 api-super 域接口
+- 2026-08

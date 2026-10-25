@@ -365,7 +365,7 @@ if (json.has("password") && json.getJSONObject("password").has("password")) {
 ### 6.1 签名算法（getSign2）
 
 ```java
-// Sign.smali（核心常量已硬编码在 APK 里）
+// `com.readboy.parentmanager.core.http.Sign`（核心常量已硬编码在 APK 里）
 APPSECRET = "de917e0e6b4962061d66d24f6cfdb5bf0d1b9b39"
 APP_ID2   = "parent-manage"
 APP_KEY   = "9b332c2653ce7189da101dac5a63fd4e"
@@ -437,7 +437,7 @@ String signature = MD5( seconds + APPSECRET + MD5("parent-manage") );
 
 ### 8.3 证据（smali 逐行）
 
-**第一步：云端字段解析（GetOnlineAppResponse2.smali 5362 行起）**
+**第一步：云端字段解析（`com.readboy.parentmanager.core.http.volley.response.GetOnlineAppResponse2` 5362 行起）**
 
 ```java
 // 拉取配置响应里有一个对象："allow_input_pwd"
@@ -460,7 +460,7 @@ if (json.has("allow_input_pwd")) {
 }
 ```
 
-**第二步：密码弹窗消费（passwordlayout 库 PasswordDialog.smali 890 行）**
+**第二步：密码弹窗消费（passwordlayout 库 `com.readboy.passwordlayout.PasswordDialog` 890 行）**
 
 ```java
 // 从 SharedPreferences("my_pref_data") 读取开关
@@ -476,7 +476,7 @@ public boolean getbooleanbyByInputState(Context c) {
 - 锁图标 + 「平板管控」+ **「本机已禁止使用密码解锁」**（`rl_disallow_input_password` 布局，默认 gone，禁止时显示）
 - 底部提示条：「**根据管控策略，本机禁止输入密码**」
 
-**第四步：键盘层拦截（KeyboardFrameLayout2.smali 404 行）**
+**第四步：键盘层拦截（`com.readboy.parentmanager.client.view.KeyboardFrameLayout2` 404 行）**
 
 ```java
 // 键盘按键被点击时
@@ -486,7 +486,7 @@ if (prefs.getBoolean("no_allow_input_pwd", false)) {
 }
 ```
 
-**第五步：密码输入框拦截（PassWordDialog$6.smali 81 行）**
+**第五步：密码输入框拦截（`com.readboy.passwordlayout.PasswordDialog$6` 81 行）**
 
 ```java
 // 输入文字后的监听
@@ -497,7 +497,7 @@ if (editText.length() > 0 && prefs.getBoolean("no_allow_input_pwd", false)) {
 }
 ```
 
-**第六步：后台服务同步（RecordService.smali 15434 行）**
+**第六步：后台服务同步（`com.readboy.parentmanager.client.service.RecordService` 15434 行）**
 
 ```java
 // RecordService 周期执行：把开关同步到系统设置
@@ -508,7 +508,7 @@ if (prefs.getBoolean("no_allow_input_pwd", false)) {
 }
 ```
 
-**第七步：数据库列同步（UserInfoHelper.smali 334 行）**
+**第七步：数据库列同步（`com.readboy.parentmanager.core.provider.helper.UserInfoHelper` 334 行）**
 
 ```java
 // 写入 user_info 表时，把开关同步到 is_allow_input_pwd 列
@@ -532,7 +532,7 @@ values.put("is_allow_input_pwd", noAllow ? 1 : 0);
 **证据 1：存储位置 = SharedPreferences 文件，不是数据库**
 
 ```java
-// PreferencesUtils.smali 第 231 行（全工程唯一的偏好文件）
+// `com.readboy.parentmanager.client.utils.PreferencesUtils` 第 231 行（全工程唯一的偏好文件）
 SHAREDPREFERENCES_NAME = "my_pref_data"
 // → 实际文件：/data/data/com.readboy.parentmanager/shared_prefs/my_pref_data.xml
 // 云端写入、所有 UI 读取，都用这个文件
@@ -549,13 +549,13 @@ SHAREDPREFERENCES_NAME = "my_pref_data"
 
 **证据 3：数据库列是"没人看的镜像"**
 
-- 写入方向：`UserInfoHelper` 写库时从 SharedPreferences **同步过来**（`UserInfoHelper.smali` 334 行）
+- 写入方向：`UserInfoHelper` 写库时从 SharedPreferences **同步过来**（``com.readboy.parentmanager.core.provider.helper.UserInfoHelper`` 334 行）
 - 读取方向：`UserInfo.getIs_allow_input_pwd()` **全工程无任何调用者**（grep 为空）
 - 结论：改数据库这列 = 改了个没人读的值，**无效**
 
 **证据 4：谁写真正的开关？只有云端拉取**
 
-- 全工程唯一写入方：`GetOnlineAppResponse2.smali`（5399/5431 行，`allow_input_pwd` 分支）
+- 全工程唯一写入方：``com.readboy.parentmanager.core.http.volley.response.GetOnlineAppResponse2``（5399/5431 行，`allow_input_pwd` 分支）
 - 其余全部是读（PassWordDialog / KeyboardFrameLayout / RecordService / UserInfoHelper）
 - 所以：**不联网 = 开关不会被改 = 改了能持续生效**
 
@@ -597,4 +597,5 @@ am startservice -n com.readboy.parentmanager/.client.service.SyncDataService
 
 **免责声明**：本文仅用于安全研究和教育目的。请确认你拥有设备的所有权。未经授权使用本文中的技术可能违反法律，作者不对任何滥用行为负责。
 
-**分析基准**：家长管理_v6.2.8.apk（反编译于 cache/decompiled），2026-08
+**分析基准**：家长管理 `com.readboy.parentmanager` v6.2.8（versionCode 2101200172），2026-08。
+文中所有 smali 行号均指 `apktool d 家长管理_v6.2.8.apk` 后的默认输出（`smali/` 与 `smali_classes2/` 两个目录）；类路径已写成全限定名，可自行反编译复现。

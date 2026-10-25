@@ -16,7 +16,9 @@ ParentManager 是一款家长控制应用，用于管理学习机上应用的安
 
 ### 漏洞位置
 
-**文件路径**: `smali/com/readboy/parentmanager/core/provider/AppContentProvider.smali` (102-109 行)
+**类全限定名**: `com.readboy.parentmanager.core.provider.AppContentProvider`
+**方法**: `query(Landroid/net/Uri;[Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;)Landroid/database/Cursor;`
+**定位方式**（不依赖反编译产物）：`家长管理_v6.2.8.apk` → `smali_classes2/com/readboy/parentmanager/core/provider/`com.readboy.parentmanager.core.provider.AppContentProvider``，在 `query` 方法体内搜字符串 `"raw_sql"`。
 
 **代码片段**:
 ```smali

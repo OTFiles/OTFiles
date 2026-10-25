@@ -118,7 +118,7 @@ ZaralynControl 是一个基于读书郎家长管理 App（6.2.8 版本）反编�
 | `mirror_switches` | 控制开关（switch_name, status） |
 | `mirror_meta` | 元信息（数据库表结构版本等） |
 
-### 签名算法（来自 Sign.smali 反编译）
+### 签名算法（来自 `com.readboy.parentmanager.core.http.Sign` 反编译）
 
 ```java
 // 密钥常量（硬编码在 APK 中）
@@ -167,4 +167,4 @@ String getSign(String uid, long timestampMs) {
 
 本文档及工具仅用于安全研究和教育目的。请确认你拥有设备的所有权。未经授权使用本文中的技术可能违反法律，作者不对任何滥用行为负责。
 
-**分析基准**：家长管理_v6.2.8.apk（反编译于 cache/decompiled），2026-08
+**分析基准**：家长管理 `com.readboy.parentmanager` v6.2.8（versionCode 2101200172），2026-08。签名常量来自 `com.readboy.parentmanager.core.http.Sign`，可自行反编译该 APK 复现。
